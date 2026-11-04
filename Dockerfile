@@ -1,9 +1,9 @@
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.3-alpine3.24 AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/qoder2api .
 
-FROM alpine:3.20
+FROM alpine:3.24.3
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=build /out/qoder2api /app/qoder2api

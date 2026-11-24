@@ -9,20 +9,21 @@
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/License-见原项目-blue)](https://github.com/wangtufly/QCCG/blob/main/LICENSE)
 
-> ## 🆕 2026-10-23 · 本轮新增模型：Sonus / Cantus / Fast
+> ## 🆕 2026-11-19 · 模型清单更新
 >
-> 通过**新版推理协议**（`cosy-clienttype=10` / `cosy-version=1.1.69` + **真实设备指纹**），
-> 国际版账号模型清单由 13 → **15** 个，新增三档：
+> 实拉结果：**国内版 13 个 / 国际版 14 个**（模型清单运行时动态拉取，无需改代码）。
 >
-> | Key | 模型 | 定位 | 上下文 | 最大输出 | 倍率 | 推理 |
-> |-----|------|------|--------|----------|------|:----:|
-> | `smodel` | **Sonus** | 顶级旗舰 · 最贵 · 热门时段常排队 | 200,000 | 32,768 | **8** | ✅ |
-> | `cmodel` | **Cantus** | 高能力主力档 | 200,000 | 32,768 | **4** | ✅ |
-> | `fast` | **Fast** | 低延迟快速档 | 200,000 | 16,384 | 0.8 | — |
+> | 变化 | 详情 |
+> |------|------|
+> | 🆕 **`gmodel_latest` = GLM-5.4** | 两区新增，倍率 0.8（与 GLM-5.3 同价） |
+> | 🏷 **`qmodel_latest` 显示名改为 `Qwen4-Max`** | 原 `Qwen4-Max-Preview`；key 未变，旧名仍兼容 |
+> | 💰 `qmodel_latest` 0.1 → 0.4；`auto` 0.5 → 0.3；`efficient` 0.3 → 0.1 | 调价 |
+> | 🧹 **已下线模型移出清单** | `smodel`(Sonus) / `cmodel`(Cantus) / `fast` / `qmodel` / `q37fmodel` / `gm51model` 两区均不再下发，已从代码与兜底清单删除 |
 >
-> - 三档均需账号在 `accounts/*.json` 配置 `checkin_fingerprint`（真实设备指纹）后走新版协议才会出现并可推理；未配置的账号仍是旧版 13 模型清单，行为不变。
-> - **Sonus 倍率 8 为全表最高**，用的人多，上游高频返回 `10605 isQueued`（排队中）——属容量问题，稍后重试或换模型即可。
-> - 详见下方「更新记录 · 新版推理协议解锁 Sonus / Cantus / Fast」。
+> - **调用一律用 `key`**（如 `qmodel_latest`），不要用显示名。若客户端只能填显示名也没关系——
+>   网关会用上游实时清单**自动注册别名**，`GLM-5.4` / `Qwen4-Max` 都能正确落库。
+> - 新模型热门时段可能长时间排队（`10605 isQueued`）——属上游容量问题，稍后重试或换模型即可。
+> - 详见下方「更新记录 · 2026-11-19」。
 
 ---
 
@@ -299,6 +300,269 @@ access token 并回传新的 refresh_token）在过期前**主动续期**。
 
 ## 更新记录
 
+### 🔄 上游模型清单更新（2026-11-19）+ 别名表自动化
+
+**2026-11-19 CST** · **CN 实拉 13 个 / Global 实拉 14 个**（均已验证）。
+
+| 变化 | 详情 |
+|------|------|
+| 🆕 **`gmodel_latest` = GLM-5.4** | Global 新增，倍率 0.8（与 GLM-5.3 同价），支持推理，200K/400K/1M 三档 |
+| 🏷 **`qmodel_latest` 显示名改为 `Qwen4-Max`** | 原 `Qwen4-Max-Preview`；key 未变，旧显示名保留兼容 |
+| 💰 **`qmodel_latest` 倍率 0.1 → 0.4** | 涨价（原价 0.5） |
+| 📉 **`auto` 0.5 → 0.3、`efficient` 0.3 → 0.1** | 降价 |
+| ➖ **Global 清单无 `jmodel`** | Step-5-Preview 仅在 CN 下发（CN 13 个 / Global 14 个） |
+
+#### 🧹 清理：已下线的旧模型不再出现在 model list
+
+2026-11-19 实拉确认，以下 key 上游**任何区域都不再下发**，已从代码里彻底移除
+（合法 key 集合、显示名别名表、兜底清单、控制台 NewAPI 数组）：
+
+| 移除的 key | 原显示名 | 状态 |
+|---|---|---|
+| `smodel` | Sonus | ❌ 两区均无（需真实指纹的新版协议账号，本机已无此类账号） |
+| `cmodel` | Cantus | ❌ 同上 |
+| `fast` | Fast | ❌ 同上 |
+| `qmodel` | Qwen3.7-Plus | ❌ 2026-10-26 起下线 |
+| `q37fmodel` | Qwen3.7-Flash | ❌ 已下线 |
+| `gm51model` | GLM-5.2 | ❌ 已下线 |
+
+> 为什么要删干净而不是「宁多勿少」：失效 key 会让客户端选中一个上游不认识的模型，
+> 请求走兜底返回但**不计 quota**，用户只看到「没用量 / 一直排队」，比少一个选项
+> 更难排查（issue #13 就是这么来的）。
+
+现在 `/v1/models` 在拉取成功时返回**上游实时清单**（CN 13 / Global 14），
+只有拉取失败才用兜底清单——兜底清单也已同步为「零失效 key」。
+
+#### 🔍 `hungerg` 排查结论（2026-11-19）
+
+有人反馈有名为 `hungerg` 的新模型。本轮对 CN / Global 的**全部 10 个分类**
+（`assistant` / `chat` / `developer` / `app` / `qwork` / `experts` / `inline` /
+`quest` / `qwake` / `qcode`，以及 Global 的 `nap`）做了原始响应排查：
+
+**两区都没有 `hungerg`**（也不存在 `hunger` 前缀的任何 key 或显示名）。
+可能原因：尚未真正上线、名称不同、或只在特定账号档位下发。
+若你确有该模型，请提供 `GET /v1/models` 的返回或客户端截图，我再对照。
+
+> 顺带发现：Global 的 `qwake` 分类里有 `performance`(Performance)，
+> 但 `assistant` / `chat` 等主分类未下发，故不进默认清单（运行时表会按实际下发自动补充）。
+
+#### ✅ 根治「每次更新模型都要改代码」：别名表改为运行时自动注册
+
+之前的做法是把「显示名 → key」硬编码在代码里，上游一有变化就得
+「改代码 → 编译 → 重启 → 人工抄 README」，既慢又必然滞后（上一轮就是靠猜发现
+漏了模型）。
+
+现在改为：**上游 `model/list` 的 `display_name` 是唯一权威来源**。每次成功拉取清单
+都会调用 `RegisterModelCatalog`，把当前全部显示名注册进内存别名表 ——
+上游新增模型 / 改显示名后，**无需改代码、无需重启**，下一个成功拉取就自动生效。
+
+| 机制 | 说明 |
+|------|------|
+| `RegisterModelCatalog(models)` | 从实时清单注册 `display_name → key`（含归一化形式，`GLM-5.4`/`glm54`/`glm 5.4` 都能命中） |
+| `lookupRuntimeAlias` | `MapModel` 优先查运行时表，精确命中 → 归一化命中（歧义时不猜） |
+| `IsKnownUpstreamKey` | 先查运行时表（最权威），再落静态种子集合 |
+| 静态 `upstreamDisplayNameAliases` | 降级为「还没拉到过清单」（刚启动 / 凭据全失效）时的种子 |
+
+实测：网关启动后拉一次清单，日志出现
+`[model] registered 11 display-name alias(es) from upstream catalog (total keys=14)`，
+随后客户端直接传 `GLM-5.4` 即被映射为 `gmodel_latest`，无未知 key 告警。
+
+#### ✅ `cmd/modellist` 升级为「自动 diff」工具
+
+不再需要人肉对比两份清单：
+
+```bash
+go run ./cmd/modellist          # 拉取 + 与上次快照 diff
+go run ./cmd/modellist -json    # 结构化输出
+go run ./cmd/modellist -save    # 更新基线快照
+```
+
+输出直接给结论：
+
+```
+=== 相对基线的变化 ===
+
+[GLOBAL]
+  🆕 新增  gmodel_latest       GLM-5.4
+  💰 变更  qmodel_latest       倍率 0.1→0.4; 显示名 "Qwen4-Max-Preview"→"Qwen4-Max"
+  ➖ 下线  some_model          Some-Model
+```
+
+基线默认存在 `<数据目录>/model_snapshot.json`，首次运行自动建立。
+
+### 🔄 上游模型清单更新 + 全新模型接入（2026-11-13 / 11-14）
+
+**2026-11-13 CST**（CN 实拉） · **2026-11-14 CST**（Global 实拉）·
+模型列表运行时动态拉取（`/algo/api/v2/model/list`），无需改代码；以下为变更留档。
+
+> 📌 **本节为 2026-11-13/14 的历史快照**（当时 CN 12 个 / Global 13 个）；
+> 当前清单见上方 **2026-11-19** 一节。
+
+| 变化 | 详情 |
+|------|------|
+| 🆕 **`qmodel_latest` = Qwen4-Max-Preview**（最新一代 Qwen Max） | 全新增度模型。倍率 **0.1**（原值 0.5）、支持推理、200K 默认档（可切 400K / 1M）、32,768 最大输出。**CN 与 Global 均有** |
+| 🆕 **`jmodel` = Step-5-Preview**（最新一代 Step） | 全新增度模型（StepFun / 阶跃星辰）。倍率 **0.3**、支持推理、200K 默认档（可切 400K / 1M）、32,768 最大输出。**CN 与 Global 均有** |
+| 💰 **`qfmodel` / `dfmodel` 倍率 0 → 0.1** | 两区均限免结束，Qwen3.8-Flash / DeepSeek-Flash 恢复计费 |
+| 💰 **CN `qmodel_38max` 倍率 0.2 → 0.5** | 涨价（非错峰时段；错峰 10PM-8AM 按 0.4 折，即 0.2） |
+| 📈 **Global `mmodel` 最大输出 16,384 → 32,768** | 且推理标记由 ❌ 变 ✅ |
+| ➖ **Global `smodel`(Sonus) / `cmodel`(Cantus) / `fast` 消失** | 当时判断为指纹丢失（已修 bug）；**2026-11-19 复核确认是上游整体下线** |
+
+#### 两个新模型的实测状态：可用，但当前上游拥堵
+
+| 模型 | 清单 | 推理请求 | 结论 |
+|------|:----:|---------|------|
+| `qmodel_latest` (Qwen4-Max) | ✅ 两区都有 | 上游**确实受理**并返回 10605 `isQueued`（"前方约 1 人"） | **模型可用**，只是排队 |
+| `jmodel` (Step-5-Preview) | ✅ 仅 CN（2026-11-19 复核） | 同上；另一次成功返回（排队 32s 后出首字） | **模型可用**，只是排队 |
+
+> ⚠️ **别被"排队超时"误判成"模型不可用"**：这两个新模型当前时段上游很拥堵——
+> 实测一次流式请求重试到 **第 10 次、累计等待 4m30s** 仍在排队。
+> 证据在 `/api/queue/log`（`outcome: cancelled` 表示**客户端先断开**，
+> 而非模型失败）：
+>
+> ```json
+> {"model":"qmodel_latest","account":"nick6931363169","region":"cn","tries":3,"total_wait_sec":90,"outcome":"cancelled"}
+> {"model":"jmodel","account":"yusheng zheng","region":"global","tries":3,"total_wait_sec":90,"outcome":"cancelled"}
+> ```
+>
+> **建议**：错峰使用；或在控制台调大 `queue_wait_cap_sec`（单次排队等待上限），
+> 让网关多等一会儿。CN 侧另有 `qmodel_38max` / `gmodel` / `qfmodel` 等稳定档位可作退路。
+
+#### 关于 key 命名：`qmodel_latest` 就是 Qwen4-Max
+
+上游的 key 命名不直观，容易找错模型：
+
+| 显示名 | key | 倍率 | 说明 |
+|--------|-----|------|------|
+| **Qwen4-Max**（旧名 Qwen4-Max-Preview） | **`qmodel_latest`** | 0.4 | 最新一代 Qwen Max（`_latest` 后缀 = 最新代） |
+| Qwen3.8-Max | `qmodel_38max` | 0.5 | 上一代 |
+
+> 💡 按 `qmodel` 关键字搜会同时命中两者（`qmodel_38max` 与 `qmodel_latest`），
+> 注意区分。**调用建议一律用 key**——显示名会随上游改版变化（既然 v2026-11-19 起
+> 网关已内置显示名映射，传显示名也能用，但 key 更稳）。
+
+#### 🐛 修复：传「显示名」导致请求成功却不扣额度 + 易撞排队（issue #13）
+
+**现象**（issue #13）：调模型经常排队甚至 429；「即使调用成功，qoder 也不显示有使用额度」。
+cn team / cn pro 账号都这样。
+
+**根因**：`MapModel` 此前只认 Claude / GPT / Gemini **家族关键字**，其余一律
+`ToLower` 后原样发给上游。客户端传界面上看到的**显示名**（如 `Qwen4-Max-Preview`）时，
+上游收到的是 `qwen4-max-preview` —— **一个不存在的 key**。上游对未知 key 会
+**走兜底返回内容、但不把这次调用计入 quota**，于是：
+
+1. 请求"成功"了，dashboard 却没有任何用量（额度没被消耗）；
+2. 这类请求没有真实配额支撑，更容易被限流 → 表现为**排队 / 429**。
+
+实测对照（`MapModel` 输出）：
+
+| 客户端传入 | 修复前发给上游 | 修复后 |
+|---|---|---|
+| `Qwen4-Max-Preview` | `qwen4-max-preview` ❌ 未知 key、不计费 | `qmodel_latest` ✅ |
+| `Step-5-Preview` | `step-5-preview` ❌ | `jmodel` ✅ |
+| `Qwen3.8-Max` | `qwen3.8-max` ❌ | `qmodel_38max` ✅ |
+| `qwen4-max` / `step5` | `qwen4-max` ❌ | `qmodel_latest` / `jmodel` ✅ |
+| `auto` / `kmodel`（合法 key） | 原样 ✅ | 原样 ✅ |
+
+**修复**：
+- 新增 `upstreamDisplayNameAliases` 别名表（显示名 + 常见简写 → key），
+  在 `ToLower` 兜底**之前**查表；附归一化前缀匹配（去 `-`/`_`/空格），
+  歧义时宁可不猜（猜错会消耗别的模型额度）。
+- 新增 `knownUpstreamKeys` + `IsKnownUpstreamKey`：`CallQoder` 发现最终 key
+  不在合法集合时打 **WARN** 并点明后果，作为「不扣额度」的早期信号。
+  **只告警不拦截**——上游随时可能新增 key，硬拒会把新模型挡在门外。
+
+> ⚠️ 注意与 issue #139 区分：#139 是**纯上游容量排队**（官方客户端同时刻也一样），
+> 与额度机制无关；本 issue 的「不扣额度」是 key 映射错误导致的，两者症状
+> 会叠加，但根因不同。
+
+**本轮改动文件**：
+
+| 文件 | 内容 |
+|------|------|
+| `internal/bridge/bridge.go` | `MapModel` 增加显示名别名表 + `IsKnownUpstreamKey`；`CallQoderWithOpts` 对未知 key 打 WARN |
+| `webconsole/index.html` | **修复冷却态表格错位**：操作列 `<td class="row">` 用了 `display:flex`，会让单元格脱离表格列宽分配、整表错位；改为 `.action-cell` + 内层 `.action-wrap`；长错误文案加 `.slot-note`（`word-break` + 宽度上限）；熔断/降权时长改用 `16m14s` / `1h01m` 可读格式；模型冷却列出具体模型与剩余时长；窄屏下按钮纵向堆叠 |
+| `internal/bridge/model_alias_test.go`（新增） | 显示名映射 / 近似名不串号 / 用户配置优先 / 未知 key 识别 |
+
+**同一轮的其它修复**：
+
+| 文件 | 内容 |
+|------|------|
+| `account/oauth.go` | **重新授权时保留账号已有的 `checkin_fingerprint` / `device_identity`**——此前会整体覆盖账号文件，导致指纹丢失、模型清单退化（详见下方 bug 说明） |
+| `internal/bridge/bridge.go` | `ListAvailableModels` 改为**逐账号故障转移**——此前只取池内第一个账号，它凭证失效（403 `Signature invalid`）会让整个 `/v1/models` 退化成硬编码兜底清单；现在会换下一个账号重试；并**限定在本桥区域内换号**（不跨区拉别区清单） |
+| `internal/bridge/claude.go` | 兜底清单随上游实拉同步（当前两区并集 15 个），已下线的 key 全部移除 |
+| `webconsole/index.html` | NewAPI 配置的 models 数组**改为动态取自上游实时清单**（拉不到才回退快照）——原先写死，上游改版后客户端会拿着已下线的 key 去请求 |
+| `service.go` / `webconsole/index.html` | 模型面板标注**清单来源区域**（CN 8963 / Global 8964 模型表不同，避免混用） |
+| `cmd/modellist/`（新增） | 实时拉取上游清单 + 自动 diff 的只读工具，供日后上游改版时对照更新 |
+| `internal/bridge/modellist_failover_test.go`（新增） | 回归测试：换号 / 全部失败 / 不跨区 |
+
+#### 🐛 重新授权抹掉账号真实设备指纹（已修复）
+
+> 📌 **补充（2026-11-19）**：`smodel` / `cmodel` / `fast` 现已确认**上游两区都不再下发**，
+> 与指纹无关。本节记录的是指纹丢失这个 bug 本身——它当时的表现正是「这三个模型消失」，
+> 从而暴露了问题。指纹丢失仍会带来别的风险（被上游当成换设备），所以修复保留。
+
+**现象**：Global 账号重新 OAuth 授权后，原本能用的 **Sonus(`smodel`) /
+Cantus(`cmodel`) / Fast(`fast`)** 三个模型从 `model/list` 里消失，
+账号文件里的 `checkin_fingerprint` 变成 `null`。
+
+**根因**：`account.buildAccountFromToken` 构造的是一个**全新的 `Account` 对象**
+（`checkin_fingerprint` / `device_identity` 字段全空），随后 `main.handleOAuthWait`
+直接 `account.Save(acct)` **整体覆盖**旧账号文件——旧账号的指纹随之消失。
+账号退回旧协议（`clienttype=5` / `version=1.0.10`），上游便不再下发这三个模型。
+
+**修复**：重新授权时**保留同一账号已有的 `checkin_fingerprint` / `device_identity`**。
+同一账号重新授权 = 同一台设备，不该被上游当成「换设备」；抹掉指纹反而制造了这个风险。
+
+> ⚠️ 修复只能防止**今后**再丢。已经丢失的指纹需从官方客户端重新抓包
+> （`scripts/capture/` 工具链），或用该账号自己的真实指纹重新登录。
+
+#### 📋 本轮账号凭证体检（`GET /api/v1/userinfo`）
+
+| 账号 | 区域 | device_token | 状态 |
+|------|------|:------------:|------|
+| `nick6931363169` | cn | ✅ 有效 | 可用，CN 清单 **13 个**（2026-11-19 实拉） |
+| `nick8034851628` | cn | ❌ `TOKEN_EXPIRE` | 需重新授权 |
+| `yusheng zheng` | global | ✅ 有效 | 可用，Global 清单 **14 个**（2026-11-19 实拉） |
+| `tmpreg gep` | global | ❌ `TOKEN_EXPIRE` | 需重新授权（仍持有真实设备指纹） |
+
+> 💡 **运维提醒**：`auto_refresh_token` 在 `~/.qoder2api-cn/settings.json` 里是**关闭**的，
+> 而实际 token 有效期明显短于「15 天自动续期」的窗口设定——建议在控制台开启自动续期，
+> 避免再次出现「全部账号 TOKEN_EXPIRE」。
+
+### 🔐 安全加固：代理非法即拒、指纹可回退、封控默认开（2026-11-10）
+
+**2026-11-10 CST**
+
+一批「故障时行为比失败更糟」的问题修复：
+
+| # | 问题 | 修复 |
+|---|------|------|
+| P1-1 | 账号/区域代理配置非法（socks5、无 host、乱串）时**静默直连**，真实出口直接暴露给上游 | 配置非法 → 账号标记「代理配置错误」并**不参与选号**（绝不直连）；诊断接口高亮原因与修法。未配置代理仍合法直连 |
+| P1-2 | 存量部署升级后**指纹整体漂移**（新机器码 = 上游眼中的新设备） | 新增 `QD_NO_MACHINE_SALT=1`：不生成/不使用本机盐，派生结果与升级前**逐字节一致**；与 `QD_DEVICE_ID_LEGACY`（管形态）正交。审计接口区分「人为切换盐开关」与「指纹漂移」 |
+| P1-3 | `traffic_guard` / `auto_throttle` / `session_affinity` 早期是 `bool`，存量 settings.json 缺字段读成 `false`——「宣称有保护、实际没开」 | 改 `*bool`：**缺省 = 开**，显式 `false` 才关。启动时有账号且三个全关时 ERROR 告警 |
+| P1-4 | 租约 10 分钟固定 TTL，长流（思考停顿 > 10min）被误回收，**并发上限被击穿** | 改心跳续租（`TouchLease`）+ TTL 从 `lastHeartbeat` 起算（`lease_ttl_sec`，默认 2h）；停止心跳超时才回收 |
+| P1-5 | 签到 / token 交换 / 额度查询**直连**，与对话流量形成双出口画像 | 账号 ID 之前的流量按区域代理出口；同账号签到与对话**共用同一 Transport**；配置非法同样拒绝不直连 |
+| P2-1 | 闸门 fail-open 无上限，持续过载时等待请求全放行 → 并发限制形同虚设 | 软放行加每分钟上限（limit×2，下限 2），耗尽后拒流（503）；计数在诊断接口可见 |
+| P2-2 | settings.json 每请求读盘（~7 次/请求）且非原子写 | mtime+size 缓存 + 原子写（tmp+rename）；并发保存不再互相踩踏 |
+| P2-3 | `/health` 暴露**完整账号 ID** | 出口诊断账号 ID 截断到前 8 位 |
+| P2-4 | 「首字前一直等」默认开且**无总时间上限**，客户端连接与账号配额被无限占用 | 新增 `queue_wait_budget_sec`（默认 30min）总预算，耗尽按 503 上抛；ctx 取消立即返回 |
+| P2-5 | 代理 URL 的 path/query（可能藏 API key 段）在日志/错误里明文出现 | 脱敏只保留 `scheme://user:***@host:port`，path/query 一律丢弃 |
+| P3 | `wrapProxyError` 误把非代理拨号错误标成「代理不可达」；嵌套 430 版本门禁漏判；删除账号残留客户端/出口登记；死代码 | 全部修复 |
+
+**升级注意**：
+- 老部署若升级后上游把账号当新设备（模型清单异常 / 风控收紧），设 `QD_NO_MACHINE_SALT=1`
+  即可回到升级前的指纹基准（派生值逐字节一致）。
+- 三个封控开关改为「缺省开」：旧配置缺字段现在等于开启，无需改任何文件；
+  想关必须在 settings.json / 控制台显式设 `false`。
+- 代理配置（账号级 `proxy` / `QD_ACCOUNT_PROXY_<ID前8位>` / 区域级 `QD_PROXY_CN` /
+  `QD_PROXY_GLOBAL`）只支持 `http/https`；配了 socks5 的账号会停用并在诊断页给出提示，
+  需先经本地 http 转发层。
+
+**回归测试**：`internal/bridge/{guard_test,proxy_test,proxy_config_test,region_egress_test,
+queue_budget_test,risk_test,identity_test}.go`、`account/protection_defaults_test.go`、
+`internal/cosy/fingerprint_test.go`、`checkin_proxy_test.go`、`service_proxy_test.go`、
+`settings_handlers_test.go`、`diagnostics_test.go`。
+
 ### 🐛 修复：CALL_COUNT_LIMIT 排队报文被预筛选漏掉（2026-10-27）
 
 **2026-10-27 CST**
@@ -339,7 +603,7 @@ access token 并回传新的 refresh_token）在过期前**主动续期**。
 | 📈 **Global `gfmodel` 最大输出 16,384 → 32,768** | 与国内版对齐 |
 | 💰 **CN `qmodel_38max` 倍率 0.2 → 0.5** | 涨价 |
 
-> Sonus / Cantus / Fast 仍在国际版新版推理协议账号的清单内（15 个不变）；本次无全新 key 新增。
+> （当时）Sonus / Cantus / Fast 仍在国际版新版推理协议账号的清单内；**2026-11-19 起上游已下线这三档**。
 
 ### 🏗️ 架构（本 fork）：双桥常驻 —— 国内版与国际版**同时可用**
 
@@ -407,7 +671,7 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 | 模型 | 档位 |
 |------|------|
 | `qmodel_38max` / `qfmodel` / `dmodel` / `dfmodel` / `gfmodel` 等 | 200K / 400K / 1M |
-| `ultimate` / `fast` / `smodel` / `cmodel` 等 | 200K / 400K / 1M |
+| `ultimate` / `efficient` 等 | 200K / 400K / 1M |
 | `auto` / `efficient` | 仅 200K |
 
 
@@ -415,7 +679,7 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 
 **2026-10-23 CST**
 
-热门模型（如 Sonus，倍率 8）被大量占用时，上游返回 `10605 isQueued`（带 `queueCount` /
+热门模型被大量占用时，上游返回 `10605 isQueued`（带 `queueCount` /
 `retryAfterSeconds`）。此前桥接把它误判为「无权限」（RESOURCE_LIMIT），于是**换号 + 冷却全部账号**，
 最终回 `no_available_account` 直接报错断开——而换号对同模型同队列毫无帮助。
 
@@ -441,6 +705,8 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 
 ### 🆕 新增：新版推理协议解锁 Sonus / Cantus / Fast（2026-10-23）
 
+> 🚫 **2026-11-19 起已失效**：这三档上游两区均不再下发，已从代码移除。本节为历史记录。
+
 **2026-10-23 CST**
 
 上游按 `(cosy-clienttype, cosy-version)` 决定下发哪套模型清单。桥接此前固定用旧协议
@@ -463,7 +729,7 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 - `cosy-business-product: app` / `cosy-scene: app` / `cosy-data-policy: agree`
 - 真实 `cosy-machineid` / `cosy-machinetoken` / `cosy-clientip`
 
-`model/list` 随即从 13 → **15** 个，新增下列三档；**未配置指纹的账号行为完全不变**（旧协议、旧清单、零回归）。
+`model/list` 随即从 13 → **15** 个，新增下列三档（**历史记录**）；**未配置指纹的账号行为完全不变**（旧协议、旧清单、零回归）。
 
 | Key | 模型 | 上下文 | 最大输出 | 倍率 | 推理 |
 |-----|------|--------|----------|------|:----:|
@@ -471,8 +737,8 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 | `cmodel` | **Cantus** | 200,000 | 32,768 | **4** | ✅ |
 | `fast` | **Fast** | 200,000 | 16,384 | 0.8 | — |
 
-> ⚠️ **Sonus 倍率 8 为全表最高，热门时段上游返回 `10605 isQueued`（排队中）**——这是容量/占用
-> 问题，非鉴权或协议问题；稍后重试或改用其他模型即可。Cantus / Fast 为同批下发的通用档。
+> ⚠️ **2026-11-19 更新：以上三档上游已不再下发**（两区实拉均无），已从代码移除。
+> 本节保留为历史记录，说明「新版推理协议 + 真实指纹」这个机制的来龙去脉。
 >
 > ✅ **回归验证**：新版协议不影响普通模型（`qfmodel` 等）推理；以纯 HEAD 基线对照确认无回归。
 
@@ -530,62 +796,138 @@ App 端能选到的大 context 在 bridge 侧完全丢失。
 
 ![qoder2api 控制台账号额度列表](docs/img/console-account-packages.jpg)
 
-### 📋 模型总表（2026-10-26 实拉）
+### 📋 模型总表
+
+| 区域 | 状态 | 数据来源 |
+|------|:----:|---------|
+| 🇨🇳 国内版（CN · 8963） | ✅ **2026-11-19 实拉验证** | 本轮实时拉取，13 个 |
+| 🌐 国际版（Global · 8964） | ✅ **2026-11-19 实拉验证** | 本轮实时拉取，14 个（`yusheng zheng`） |
 
 模型清单由上游 `GET /algo/api/v2/model/list` 在运行时动态拉取，下方为当时快照，仅供对照；
 实际以 `/v1/models` 返回为准。`price_factor` 为相对倍率，`0` 表示限免。
 
 > ⚠️ 同一 key 在**两区的推理支持与最大输出可能不同**（上游按区配置），故分表列出。
-> 国际版下表为**新版推理协议账号**（配置真实指纹）快照；旧协议账号仍为较少的模型清单。
+> 国际版下表为**旧协议账号**（`clienttype=5` / `version=1.0.10`）快照。
+> （新版推理协议账号曾额外下发 `smodel`/`cmodel`/`fast`，但 **2026-11-19 起上游已不再下发**。）
 
-#### 国内版 · 10 个（Bridge `8963`）
+> 💡 **高效拉取（不用猜）**：`go run ./cmd/modellist`
+> 自动拉取 + **与上次快照做 diff**，直接告出「🆕 新增 / ➖ 下线 / ✏️ 显示名·倍率·输出变化」，
+> 首次运行建基线，之后每次运行自动比对。加 `-json` 出结构化数据，加 `-save` 手动更新基线。
+>
+> **别名表也不再需要人工维护**：网关每次成功拉取清单都会用 `display_name` 自动注册
+> 别名（`RegisterModelCatalog`），上游新增模型 / 改显示名后**无需改代码、无需重启**。
+> 代码里那份静态表只是「还没拉到过清单」时的种子。
 
-| Key | 显示名 | 上下文 | 最大输出 | 倍率 | 推理 |
-|-----|--------|--------|----------|------|:----:|
-| `auto` | Auto | 200,000 | 32,768 | 0.5 | ✅ |
+#### 国内版 · 13 个（Bridge `8963`）· ✅ 2026-11-19 实拉
+
+> 「上下文」列 = **默认档**（`context_config` 里 `is_default` 的那档，通常 200K）。
+> 所有模型另外还提供 **400K / 1M** 两档，可在控制台「Context 档位」里切换。
+
+| Key | 显示名 | 上下文（默认档） | 最大输出 | 倍率 | 推理 |
+|-----|--------|------------------|----------|------|:----:|
+| `auto` | Auto | 200,000 | 32,768 | 0.3 | ✅ |
+| `qmodel_latest` | **Qwen4-Max** | 200,000 | 32,768 | 0.4 | ✅ |
 | `qmodel_38max` | Qwen3.8-Max | 200,000 | 32,768 | 0.5 | ✅ |
-| `qfmodel` | Qwen3.8-Flash | 200,000 | 32,768 | **0** 🆓 | ✅ |
+| `qfmodel` | Qwen3.8-Flash | 200,000 | 32,768 | 0.1 | ✅ |
 | `dmodel` | DeepSeek-V4-Pro | 200,000 | 32,768 | 0.5 | ✅ |
-| `dfmodel` | DeepSeek-Flash | 200,000 | 16,384 | **0** 🆓 | — |
+| `dfmodel` | DeepSeek-Flash | 200,000 | 16,384 | 0.1 | — |
+| `gmodel_latest` | **GLM-5.4** 🆕 | 200,000 | 32,768 | 0.8 | ✅ |
 | `gmodel` | GLM-5.3 | 200,000 | 32,768 | 0.8 | ✅ |
 | `gfmodel` | GLM-5.3-Flash | 200,000 | 32,768 | 0.1 | ✅ |
-| `kmodel_latest` | **Kimi-K3.1-Pro** | 200,000 | 16,384 | 1 | — |
+| `jmodel` | **Step-5-Preview** | 200,000 | 32,768 | 0.3 | ✅ |
+| `kmodel_latest` | Kimi-K3.1-Pro | 200,000 | 16,384 | 1 | — |
 | `kmodel` | Kimi-K2.8-Preview | 200,000 | 32,768 | 0.8 | ✅ |
-| `mmodel` | MiniMax-M3.1-Flash | 200,000 | 16,384 | 0.1 | — |
+| `mmodel` | MiniMax-M3.1-Flash | 200,000 | 32,768 | 0.1 | ✅ |
 
-#### 国际版 · 15 个（Bridge `8964` · 新版推理协议账号）
+> 🆕 = 2026-11-19 新增 `gmodel_latest`（GLM-5.4）。**CN 有 `jmodel`，Global 没有。**
+>
+> ⚠️ 新模型（`qmodel_latest` / `jmodel` 等）热门时段可能长时间排队（10605 `isQueued`）——
+> **这是容量问题，不是模型不可用**。
 
-| Key | 显示名 | 上下文 | 最大输出 | 倍率 | 推理 |
-|-----|--------|--------|----------|------|:----:|
-| `auto` | Auto | 200,000 | 16,384 | 0.5 | — |
+#### 国际版 · 14 个（Bridge `8964`）· ✅ 2026-11-19 实拉
+
+> ✅ **2026-11-19 实拉验证**（账号 `yusheng zheng`，旧协议 `clienttype=5` / `version=1.0.10`）。
+> 实际以 `/v1/models` 返回为准。
+>
+> 「上下文」列 = **默认档**；除 `efficient` 仅 200K 外，其余模型另有 **400K / 1M** 两档可选。
+
+| Key | 显示名 | 上下文（默认档） | 最大输出 | 倍率 | 推理 |
+|-----|--------|------------------|----------|------|:----:|
+| `auto` | Auto | 200,000 | 16,384 | 0.3 | — |
 | `ultimate` | Ultimate | 200,000 | 32,768 | 2 | ✅ |
-| `efficient` | Efficient | 200,000 | 16,384 | 0.3 | — |
+| `efficient` | Efficient | 200,000 | 16,384 | 0.1 | — |
+| `qmodel_latest` | **Qwen4-Max** | 200,000 | 32,768 | 0.4 | ✅ |
 | `qmodel_38max` | Qwen3.8-Max | 200,000 | 32,768 | 0.5 | ✅ |
-| `qfmodel` | Qwen3.8-Flash | 200,000 | 32,768 | **0** 🆓 | ✅ |
+| `qfmodel` | Qwen3.8-Flash | 200,000 | 32,768 | 0.1 | ✅ |
 | `dmodel` | DeepSeek-V4-Pro | 200,000 | 32,768 | 0.5 | ✅ |
-| `dfmodel` | DeepSeek-Flash | 200,000 | 32,768 | **0** 🆓 | ✅ |
+| `dfmodel` | DeepSeek-Flash | 200,000 | 32,768 | 0.1 | ✅ |
+| `gmodel_latest` | **GLM-5.4** 🆕 | 200,000 | 32,768 | 0.8 | ✅ |
 | `gmodel` | GLM-5.3 | 200,000 | 32,768 | 0.8 | ✅ |
 | `gfmodel` | GLM-5.3-Flash | 200,000 | 32,768 | 0.1 | ✅ |
-| `kmodel_latest` | **Kimi-K3.1-Pro** | 200,000 | 16,384 | 1 | — |
+| `kmodel_latest` | Kimi-K3.1-Pro | 200,000 | 16,384 | 1 | — |
 | `kmodel` | Kimi-K2.8-Preview | 200,000 | 16,384 | 0.8 | — |
-| `mmodel` | MiniMax-M3.1-Flash | 200,000 | 16,384 | 0.1 | — |
-| `smodel` | **Sonus** 🆕 | 200,000 | 32,768 | **8** | ✅ |
-| `cmodel` | **Cantus** 🆕 | 200,000 | 32,768 | **4** | ✅ |
-| `fast` | **Fast** 🆕 | 200,000 | 16,384 | 0.8 | — |
+| `mmodel` | MiniMax-M3.1-Flash | 200,000 | 32,768 | 0.1 | ✅ |
 
-> 🆕 = 2026-10-23 新增（Sonus / Cantus / Fast）；**Kimi-K3.1-Pro** 为 2026-10-26 由 Kimi-K3 升级而来（key 未变、倍率 1.4→1）。倍率为该快照账号实测，可能随账号档位/活动浮动。
+> 🆕 = 2026-11-19 新增 `gmodel_latest`（GLM-5.4）。注意 **Global 清单里当前没有
+> `jmodel`(Step-5-Preview)** —— 它是 CN 侧模型；CN 账号失效本轮无法确认它是否仍在。
+
+**⚠️ 相对 2026-11-14 快照的变化**
+
+| 变化 | 详情 |
+|------|------|
+| 🆕 **新增 `gmodel_latest`** | GLM-5.4，倍率 0.8（与 GLM-5.3 同价） |
+| 🏷 **`qmodel_latest` 显示名 `Qwen4-Max-Preview` → `Qwen4-Max`** | key 未变；旧显示名已加进别名表，老配置仍可用 |
+| 💰 **`qmodel_latest` 倍率 0.1 → 0.4** | 预览期结束/调价（原 `original_price_factor` 0.5） |
+| 📉 **`auto` 倍率 0.5 → 0.3** | 降价 |
+| 📉 **`efficient` 倍率 0.3 → 0.1** | 降价 |
+> **Kimi-K3.1-Pro** 为 2026-10-26 由 Kimi-K3 升级而来（key 未变、倍率 1.4→1）。
+> 倍率为该快照账号实测，可能随账号档位/活动浮动。
+
+**⚠️ 相对 2026-10-26 快照的变化**
+
+| 变化 | 详情 |
+|------|------|
+| 🆕 **新增 `qmodel_latest`** | Qwen4-Max-Preview，两区均有 |
+| 🆕 **新增 `jmodel`** | Step-5-Preview，两区均有 |
+| ➖ **`smodel`(Sonus) / `cmodel`(Cantus) / `fast` 消失** | 当时判断为指纹丢失导致；**2026-11-19 复核确认是上游整体下线**，与指纹无关。见下方说明 |
+| 💰 `qfmodel` / `dfmodel` 倍率 0 → 0.1 | 限免结束 |
+| 📈 `mmodel` 最大输出 16,384 → 32,768 | 且推理标记 由 ❌ 变 ✅ |
 
 **区域差异速览**
 
 | 差异 | 详情 |
 |------|------|
-| 国际独占 | `ultimate` / `efficient`；新版协议账号额外独占 `smodel`(Sonus) / `cmodel`(Cantus) / `fast` |
-| 推理标记不同 | `auto` / `kmodel` 国内支持、国际不支持；`dfmodel` 反之 |
-| 最大输出不同 | 多数模型国内 32,768、国际 16,384；`dfmodel` 相反 |
+| 国际独占 | `ultimate` / `efficient`（`smodel`/`cmodel`/`fast` 已于 2026-11-19 下线） |
+| 推理标记不同 | `auto` / `kmodel` 国内 ✅、国际 ❌；`dfmodel` 反之（国内 ❌、国际 ✅） |
+| 最大输出不同 | `auto` / `kmodel` / `kmodel_latest` / `efficient` 国内 32,768、国际 16,384；`dfmodel` 相反（国内 16,384、国际 32,768）；`mmodel` 两区均 32,768（Global 于 2026-11-14 由 16,384 上调） |
+| 上下文 | 两区**完全一致**：除 `efficient` 仅 200K 外，其余模型均提供 200K / 400K / 1M 三档（默认档 200K） |
 
-> 🆓 = 限免（倍率 0）；🆕 = 本轮（2026-10-23）新增。倍率可能随账号档位/活动浮动。
+> 🆓 = 限免（倍率 0）；倍率随账号档位/活动浮动。
+> ⚠️ CN 的 `qmodel_38max` / `qfmodel` 带**错峰折扣**（10PM-8AM 4 折，`promotion.discount_factor=0.4`），
+> 非错峰时段按原价计费。
+
+#### 🐛 修复：重新授权会抹掉账号的真实设备指纹（2026-11-14）
+
+**现象**：账号重新 OAuth 授权后，原本能用的 **Sonus(`smodel`) / Cantus(`cmodel`) /
+Fast(`fast`)** 三个模型从 `model/list` 里消失，且账号文件里的
+`checkin_fingerprint` 变成 `null`。
+
+**根因**：`account.buildAccountFromToken` 构造的是一个**全新的 `Account` 对象**
+（`checkin_fingerprint` / `device_identity` 字段全空），随后 `main.handleOAuthWait`
+直接 `account.Save(acct)` **整体覆盖**旧账号文件——旧账号的指纹随之消失。
+账号退回旧协议（`clienttype=5` / `version=1.0.10`），上游便不再下发这三个模型。
+
+**修复**：重新授权时**保留同一账号已有的 `checkin_fingerprint` / `device_identity`**。
+同一账号重新授权 = 同一台设备，不该被上游当成「换设备」；抹掉指纹反而制造了这个风险。
+（见 `account/oauth.go` `buildAccountFromToken`）
+
+> ⚠️ 修复只能防止**今后**再丢。已经丢失的指纹需从官方客户端重新抓包
+> （`scripts/capture/` 工具链），或用另一账号的真实指纹重新登录该账号。
 
 #### ✅ SOTA「Sonus」模型已可通过新版推理协议访问（2026-10-23 更正）
+
+> 🚫 **2026-11-19 起已失效**：`smodel`(Sonus) / `cmodel`(Cantus) / `fast` 三个模型上游
+> 两区均不再下发，本节保留为历史记录。
 
 > 本节此前的结论「Sonus 不通过 `model/list` 下发、API 侧不可见」**已过时**，特此更正。
 
@@ -1178,6 +1520,7 @@ qoder2api/
 ├── checkin.go           # 每日签到（手动 API + 10:00 自动调度 + 连续天数统计 + CN/Global 双区域）
 ├── account/             # 账号、OAuth、设置、密钥文件存储
 ├── cmd/checkin/         # 签到/额度只读调试工具
+├── cmd/modellist/       # 模型清单只读调试工具（实时拉取上游 model/list）
 ├── internal/
 │   ├── bridge/          # OpenAI / Claude / Codex 兼容层 + 错误分类
 │   └── cosy/            # Qoder 签名、会话与设备指纹

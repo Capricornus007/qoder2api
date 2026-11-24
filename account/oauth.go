@@ -162,7 +162,7 @@ func WaitLogin(loginID string) (*Account, error) {
 			drop()
 			return nil, fmt.Errorf("oauth login cancelled")
 		case <-ticker.C:
-			deviceToken, refreshToken, err := pollToken(p.nonce, p.verifier, ep)
+			deviceToken, refreshToken, err := pollToken(p.nonce, p.verifier, ep, p.region)
 			if err != nil {
 				continue
 			}
@@ -189,8 +189,9 @@ func CancelLogin(loginID string) {
 	}
 }
 
-// pollToken 轮询 deviceToken/poll 端点
-func pollToken(nonce, verifier string, ep Endpoints) (string, string, error) {
+// pollToken 轮询 deviceToken/poll 端点（按区域代理出口——设备登录属于
+// 「账号 ID 之前」的阶段，只能按区域绑定；直连会与对话流量形成双出口）。
+func pollToken(nonce, verifier string, ep Endpoints, region Region) (string, string, error) {
 	reqURL := fmt.Sprintf("%s?nonce=%s&verifier=%s&challenge_method=S256",
 		ep.PollEndpoint,
 		url.QueryEscape(nonce),
@@ -198,7 +199,11 @@ func pollToken(nonce, verifier string, ep Endpoints) (string, string, error) {
 
 	logger.Debug("OAuth: Polling %s", ep.PollEndpoint)
 
-	resp, err := http.Get(reqURL)
+	client, err := RegionHTTPClient(region, 30*time.Second)
+	if err != nil {
+		return "", "", fmt.Errorf("region proxy config invalid: %w", err)
+	}
+	resp, err := client.Get(reqURL)
 	if err != nil {
 		logger.Error("OAuth: Poll error: %v", err)
 		return "", "", err
@@ -238,11 +243,11 @@ func pollToken(nonce, verifier string, ep Endpoints) (string, string, error) {
 
 // buildAccountFromToken 使用 device token 构建账号信息
 func buildAccountFromToken(deviceToken, refreshToken string, region Region, ep Endpoints) (*Account, error) {
-	info, err := fetchUserInfo(deviceToken, ep)
+	info, err := fetchUserInfo(deviceToken, ep, region)
 	if err != nil {
 		return nil, fmt.Errorf("fetch user info: %w", err)
 	}
-	plan := fetchPlan(deviceToken, ep)
+	plan := fetchPlan(deviceToken, ep, region)
 
 	id := SanitizeID(strGet(info, "userId") + strGet(info, "email"))
 	if id == "" {
@@ -261,6 +266,8 @@ func buildAccountFromToken(deviceToken, refreshToken string, region Region, ep E
 		Tags:      []string{},
 		CreatedAt: now,
 	}
+	// 重新授权时保留同一账号已有的设备身份。
+	preserveDeviceIdentity(acct, id)
 	secretPayload, err := json.Marshal(map[string]string{
 		"device_token":  deviceToken,
 		"refresh_token": refreshToken,
@@ -274,10 +281,38 @@ func buildAccountFromToken(deviceToken, refreshToken string, region Region, ep E
 	return acct, nil
 }
 
-func fetchUserInfo(token string, ep Endpoints) (map[string]interface{}, error) {
+// preserveDeviceIdentity 把同一账号已有的设备身份复制到新构造的账号上。
+//
+// 为什么必须保留：checkin_fingerprint 是「官方客户端抓包的真实设备指纹」，
+// 它决定上游按 (clienttype, version) 下发哪些模型——旧协议
+// （5 / 1.0.10）拿不到 Sonus/Cantus/Fast，重新授权时若把它抹掉，
+// 账号会静默退化成旧协议清单（实测 2026-11-14：重新授权后
+// smodel/cmodel/fast 三个模型从清单里消失）。
+//
+// 同一账号重新授权 = 同一台设备，不该被上游当成「换设备」；
+// 抹掉指纹反而制造了这个风险。device_identity 同理（推理侧与
+// 签到侧必须共用同一份身份）。
+//
+// 账号不存在（首次登录）时什么都不做——此时新账号本来就没有指纹。
+func preserveDeviceIdentity(acct *Account, id string) {
+	prev, err := Get(id)
+	if err != nil || prev == nil {
+		return
+	}
+	acct.CheckinFingerprint = prev.CheckinFingerprint
+	acct.DeviceIdentity = prev.DeviceIdentity
+	acct.CreatedAt = prev.CreatedAt
+}
+
+// fetchUserInfo 拉取 userinfo（账号 ID 之前的阶段，按区域代理出口）。
+func fetchUserInfo(token string, ep Endpoints, region Region) (map[string]interface{}, error) {
 	req, _ := http.NewRequest("GET", ep.UserinfoBase, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	client, err := RegionHTTPClient(region, 15*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("region proxy config invalid: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -288,10 +323,16 @@ func fetchUserInfo(token string, ep Endpoints) (map[string]interface{}, error) {
 	return result, nil
 }
 
-func fetchPlan(token string, ep Endpoints) string {
+// fetchPlan 拉取套餐信息（同 fetchUserInfo：按区域代理出口）。
+func fetchPlan(token string, ep Endpoints, region Region) string {
 	req, _ := http.NewRequest("GET", ep.PlanEndpoint, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	client, err := RegionHTTPClient(region, 15*time.Second)
+	if err != nil {
+		logger.Error("fetchPlan: region proxy config invalid: %v", err)
+		return ""
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return ""
 	}
@@ -330,7 +371,12 @@ func FetchQuota(token string, region Region) (*QuotaInfo, error) {
 	ep := GetEndpoints(region)
 	req, _ := http.NewRequest("GET", ep.QuotaEndpoint, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	// 额度查询同样按区域代理出口：账号操作直连会与对话流量形成双出口
+	client, err := RegionHTTPClient(region, 30*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("region proxy config invalid: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +392,7 @@ func FetchQuota(token string, region Region) (*QuotaInfo, error) {
 	}
 
 	info := &QuotaInfo{
-		Plan:            fetchPlan(token, ep),
+		Plan:            fetchPlan(token, ep, region),
 		IsQuotaExceeded: result["isQuotaExceeded"] == true,
 		ExpiresAt:       int64(toFloat(result, "expiresAt")),
 	}

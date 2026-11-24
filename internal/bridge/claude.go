@@ -79,6 +79,9 @@ func (b *Bridge) HandleClaudeMessages(w http.ResponseWriter, r *http.Request) {
 	if mt, ok := req["max_tokens"].(float64); ok && int(mt) > 0 {
 		opts.MaxTokens = int(mt)
 	}
+	// 显式会话键（Claude Code 的 metadata.user_id 等约定）：带上它，
+	// 同一会话的多轮请求才能粘同一个账号（见 affinity.go）。
+	opts.SessionKey = explicitSessionKey(req)
 
 	logger.Info("[Claude][%s] model=%s stream=%v tools=%v thinking=%v max_tokens=%d msgs=%d", reqID, model, stream, toolsEnabled, opts.IsReasoning, opts.MaxTokens, len(incomingMsgs))
 
@@ -352,7 +355,14 @@ func (b *Bridge) HandleListModels(w http.ResponseWriter, r *http.Request) {
 		data = append(data, entry)
 	}
 	if len(data) == 0 {
-		for _, key := range []string{"auto", "qmodel_38max", "qfmodel", "qmodel_latest", "qmodel", "q37fmodel", "dmodel", "dfmodel", "gmodel", "gfmodel", "gm51model", "kmodel_latest", "kmodel", "mmodel"} {
+		// 兜底清单：仅在上游 model/list 拉取失败（凭据全失效 / 网络不通）时使用。
+		// 内容严格等于 2026-11-19 两区实测下发的并集，**不含任何已下线 key**
+		// （qmodel / q37fmodel / gm51model / smodel / cmodel / fast 已全部移除）。
+		//
+		// 为什么删干净而不是「宁多勿少」：失效 key 会让客户端选中一个上游
+		// 不认识的模型，请求走兜底返回但不计 quota，用户只会看到「没用量 /
+		// 一直排队」，比少一个选项更难排查（issue #13）。
+		for _, key := range []string{"auto", "ultimate", "efficient", "qmodel_latest", "qmodel_38max", "qfmodel", "dmodel", "dfmodel", "gmodel", "gmodel_latest", "gfmodel", "jmodel", "kmodel_latest", "kmodel", "mmodel"} {
 			data = append(data, map[string]interface{}{
 				"id":             key,
 				"object":         "model",
